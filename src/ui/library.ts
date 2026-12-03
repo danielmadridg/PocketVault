@@ -1,6 +1,6 @@
 import { $, html, IS_APPLE, MOD_LABEL, setHTML, type Raw } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { viewOf } from '../services/content';
+import { viewOf, warmCopy } from '../services/content';
 import { cancelUpload, retryUpload } from '../services/upload';
 import { changeVaultPassword, lockVault, setupVault, unlockVault, VaultError } from '../services/vault';
 import { getState, subscribe, type State, type StateKey } from '../store';
@@ -243,6 +243,9 @@ function commit(lib: HTMLElement, out: HTMLElement[]) {
 
 // ─── Render ──────────────────────────────────────────────────
 
+const SKELETON_AFTER_MS = 600;
+let skeletonTimer = 0;
+
 function render(state: State) {
   const lib = root();
   showSelectedTab(state.tab);
@@ -251,6 +254,14 @@ function render(state: State) {
 
   if (!state.itemsLoaded) {
     lastScreen = '';
+    // Items come from the local cache in ~100 ms. Flashing a skeleton for a frame and then
+    // swapping it for the cards reads as the page loading twice: only a slow load shows it.
+    if (performance.now() < SKELETON_AFTER_MS) {
+      reconcile(lib, []);
+      clearTimeout(skeletonTimer);
+      skeletonTimer = window.setTimeout(() => !getState().itemsLoaded && render(getState() as State), SKELETON_AFTER_MS - performance.now() + 10);
+      return;
+    }
     const el = block('skeleton', () => {
       const s = document.createElement('div');
       s.className = 'grid';
@@ -515,6 +526,14 @@ function tick() {
 export function initLibrary() {
   const lib = root();
   lib.addEventListener('click', onClick);
+  // Fetch an image as soon as the pointer or the keyboard reaches its Copy button.
+  const warm = (event: Event) => {
+    const button = (event.target as HTMLElement).closest?.('[data-action="copy"]');
+    const item = button && itemById(button.closest<HTMLElement>('.card')?.dataset.id);
+    if (item) warmCopy(item);
+  };
+  lib.addEventListener('pointerover', warm);
+  lib.addEventListener('focusin', warm);
   lib.addEventListener('keydown', onKeydown);
   lib.addEventListener('submit', (event) => {
     event.preventDefault();

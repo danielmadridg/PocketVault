@@ -5,7 +5,7 @@ import { $, html, MOD_LABEL, setHTML, type Raw } from '../lib/dom';
 import { expiryText, formatBytes, fullDate } from '../lib/format';
 import { icon } from '../lib/icons';
 import { linkify, singleUrl } from '../lib/links';
-import { itemBlob, viewOf, type View } from '../services/content';
+import { itemBlob, viewOf, warmCopy, type View } from '../services/content';
 import { updateNote } from '../services/items';
 import { getState, subscribe } from '../store';
 import type { Item } from '../types';
@@ -81,6 +81,8 @@ function facts(item: Item, view: View): Raw {
 }
 
 async function fillStage(stage: HTMLElement, item: Item, view: View, token: number) {
+  // An open image is likely to be copied: have its bytes ready for the button.
+  warmCopy(item);
   const stale = () => token !== renderToken;
   const loading = (text = 'Cargando…') => setHTML(stage, html`<p class="preview-loading">${text}</p>`);
 

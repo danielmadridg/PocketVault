@@ -1,7 +1,7 @@
 import { UNDO_WINDOW_MS } from '../config';
 import { formatBytes } from '../lib/format';
 import { icon } from '../lib/icons';
-import { copyItem, downloadItem, forgetBlob, viewOf, type CopyResult } from '../services/content';
+import { copyItem, downloadItem, forgetBlob, viewOf, type CopyKind } from '../services/content';
 import { createNote, markDeleting, removeItemData, setPinned } from '../services/items';
 import { enqueueFiles, nameForPasted } from '../services/upload';
 import { getState, setState } from '../store';
@@ -25,7 +25,7 @@ export function flashDone(button: HTMLElement | null | undefined, label?: string
   }, 1400);
 }
 
-const COPIED: Record<CopyResult, string> = {
+const COPIED: Record<CopyKind, string> = {
   text: 'Texto copiado',
   image: 'Imagen copiada',
   link: 'Copiado el enlace de descarga',
@@ -33,10 +33,15 @@ const COPIED: Record<CopyResult, string> = {
 
 export async function copy(item: Item, button?: HTMLElement | null) {
   try {
-    const result = await copyItem(item);
+    const { kind, reason } = await copyItem(item);
+    // An image that could only be copied as a link is a failure to explain, not a success to tick.
+    if (reason) {
+      toastError(`No se pudo copiar la imagen: ${reason}. Se ha copiado el enlace de descarga.`);
+      return;
+    }
     flashDone(button, 'Copiado');
     // A link is not what people expect when they copy a file, so say it out loud.
-    if (!button || result === 'link') toast(COPIED[result]);
+    if (!button || kind === 'link') toast(COPIED[kind]);
   } catch (err) {
     console.error('Copy failed', err);
     toastError(item.isSecret ? 'No se pudo copiar. Los archivos ocultos solo se pueden descargar.' : 'No se pudo copiar. Prueba a descargarlo.');

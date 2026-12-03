@@ -85,18 +85,7 @@ body::after {
   display: none;
 }
 
-/* ─── First paint of the app: the one orchestrated entrance ─── */
-.app:not([hidden]) .composer {
-  animation: rise-in 560ms var(--ease-glide) backwards;
-}
-
-.app:not([hidden]) .tabs {
-  animation: rise-in 560ms var(--ease-glide) 60ms backwards;
-}
-
-.app:not([hidden]) .library {
-  animation: rise-in 560ms var(--ease-glide) 120ms backwards;
-}
+/* The app itself opens in place, at full size and opacity: it is opened many times a day. */
 
 /* ─── Sign-in screen: condensed editorial entrance ─── */
 .auth:not([hidden]) .wordmark-xl {

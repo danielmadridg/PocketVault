@@ -20,7 +20,8 @@ function body(item: Item, view: View): Raw {
     return html`<p class="card-clip">${view.content.slice(0, 700)}</p>`;
   }
   if (view.thumbnail) {
-    return html`<img src="${view.thumbnail}" alt="" decoding="async" loading="lazy" draggable="false">${
+    // A data URL: decoded with the card, so cards never paint empty and fill in a frame later.
+    return html`<img src="${view.thumbnail}" alt="" decoding="sync" draggable="false">${
       item.category === 'video' ? html`<span class="card-badge">${icon('video', 14)}</span>` : ''
     }`;
   }

@@ -33,6 +33,17 @@ export function viewOf(item: Item, revealed: ReadonlyMap<string, Secrets> = getS
 }
 
 const blobCache = new Map<string, Promise<Blob>>();
+/** Images already converted for the clipboard, so a click can hand over bytes instead of a promise. */
+const pngReady = new Map<string, Blob>();
+
+/** A cached response stored without CORS headers makes the first read fail: ask the network again. */
+async function fetchFile(url: string): Promise<Response> {
+  try {
+    return await fetch(url);
+  } catch {
+    return fetch(url, { cache: 'reload' });
+  }
+}
 const CACHE_MAX_ITEM = 20 * 1024 * 1024;
 
 /** The item's bytes, decrypted if needed. Small files stay cached for the session (LRU of 12). */
@@ -41,7 +52,7 @@ export function itemBlob(item: Item): Promise<Blob> {
   if (cached) return cached;
   const promise = (async () => {
     if (!item.downloadURL) throw new Error('No file');
-    const res = await fetch(item.downloadURL);
+    const res = await fetchFile(item.downloadURL);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     if (item.isSecret && item.fileIv) {
       const plain = await decryptFile(await res.arrayBuffer(), item.fileIv);
@@ -60,6 +71,26 @@ export function itemBlob(item: Item): Promise<Blob> {
 
 export function forgetBlob(id: string) {
   blobCache.delete(id);
+  pngReady.delete(id);
+}
+
+function clipboardPng(item: Item): Promise<Blob> {
+  return itemBlob(item)
+    .then(toPngBlob)
+    .then((png) => {
+      // Hidden items are never kept decrypted.
+      if (!item.isSecret && png.size <= CACHE_MAX_ITEM) {
+        pngReady.set(item.id, png);
+        if (pngReady.size > 12) pngReady.delete(pngReady.keys().next().value!);
+      }
+      return png;
+    });
+}
+
+/** Called when the pointer reaches a Copy button: by the click, the image is already here. */
+export function warmCopy(item: Item) {
+  if (item.category !== 'image' || item.isSecret || item.size > CACHE_MAX_ITEM || pngReady.has(item.id)) return;
+  clipboardPng(item).catch(() => {});
 }
 
 export async function downloadItem(item: Item) {
@@ -71,7 +102,21 @@ export async function downloadItem(item: Item) {
   saveBlob(await itemBlob(item), view.name);
 }
 
-export type CopyResult = 'text' | 'image' | 'link';
+export type CopyKind = 'text' | 'image' | 'link';
+
+export interface CopyResult {
+  kind: CopyKind;
+  /** Why an image ended up as a link, in words for the user. */
+  reason?: string;
+}
+
+function explainCopyFailure(err: unknown): string {
+  const name = (err as { name?: string }).name ?? '';
+  if (name === 'NotAllowedError') return 'el navegador no dio permiso para escribir imágenes en el portapapeles';
+  if (name === 'TypeError') return 'no se pudo descargar la imagen';
+  if (name === 'InvalidStateError' || name === 'EncodingError') return 'el navegador no sabe leer este formato';
+  return name ? `error ${name}` : 'error desconocido';
+}
 
 /**
  * Put the item on the clipboard: text for notes, the image itself for images,
@@ -81,21 +126,40 @@ export async function copyItem(item: Item): Promise<CopyResult> {
   const view = viewOf(item);
   if (item.category === 'note') {
     await navigator.clipboard.writeText(view.content);
-    return 'text';
+    return { kind: 'text' };
   }
-  if (item.category === 'image' && 'ClipboardItem' in window) {
-    // Safari needs the ClipboardItem built synchronously inside the click, with a promise for the data.
-    const png = itemBlob(item).then(toPngBlob);
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      return 'image';
-    } catch (err) {
-      if (item.isSecret) throw err;
-      // Formats the browser cannot re-encode (HEIC on Chrome) fall through to the link.
+  let reason: string | undefined;
+  if (item.category === 'image') {
+    if (!('ClipboardItem' in window)) {
+      reason = 'este navegador no puede copiar imágenes';
+    } else {
+      const ready = pngReady.get(item.id);
+      // Safari needs the ClipboardItem built synchronously inside the click, with a promise for the data.
+      const pending = ready ? null : clipboardPng(item);
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': ready ?? pending! })]);
+        return { kind: 'image' };
+      } catch (err) {
+        let failure = err;
+        // Some browsers refuse a promise but accept the bytes; the click still counts for a few seconds.
+        const png = await pending?.catch(() => null);
+        if (png) {
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+            return { kind: 'image' };
+          } catch (again) {
+            failure = again;
+          }
+        }
+        console.warn('Image copy failed', failure);
+        if (item.isSecret) throw failure;
+        // Formats the browser cannot re-encode (HEIC on Chrome) fall through to the link.
+        reason = explainCopyFailure(failure);
+      }
     }
   }
   if (item.isSecret) throw new Error('Hidden files have no shareable link');
   if (!item.downloadURL) throw new Error('No link');
   await navigator.clipboard.writeText(item.downloadURL);
-  return 'link';
+  return { kind: 'link', reason };
 }
